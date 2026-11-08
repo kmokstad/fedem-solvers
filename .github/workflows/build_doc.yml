@@ -14,37 +14,89 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-doc:
+  build-solver-doc:
+    name: Build solver documentation
+
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Re-synchronize package index files
+        run: sudo apt-get update
+
+      - name: Install doxygen
+        run: sudo apt-get -y install doxygen graphviz
+
+      - name: Checkout source code repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: recursive
+          token: ${{ secrets.ACCESS_PAT }}
+
+      - name: Checkout release tag
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            MY_TAG=${GITHUB_REF_NAME}
+          else
+            MY_TAG=$(git tag -l --sort=version:refname 'fedem-*' | tail -1)
+          fi
+          git checkout "$MY_TAG"
+          git submodule update
+
+      - name: Configure for build
+        run: cmake . -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build source code documentation
+        run: make doc
+
+      - name: Check build status
+        run: |
+          set +e
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          .github/scripts/check_doc.sh
+          echo "NEW_DOC=$?" >> $GITHUB_ENV
+
+      - name: Push updated documentation
+        if: env.NEW_DOC != 0
+        run: |
+          git commit -m"Update solver source code documentation"
+          git push origin HEAD
+
+  build-fedempy-doc:
     name: Build API documentation
 
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Install doxygen and sphinx
+      - name: Re-synchronize package index files
+        run: sudo apt-get update
+
+      - name: Install sphinx
         run: |
-          sudo apt -y install doxygen graphviz python3-sphinx python3-numpydoc
+          sudo apt-get -y install python3-sphinx python3-numpydoc
           pip install sphinx_rtd_theme
 
       - name: Checkout source code repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          fetch-tags: true
           submodules: recursive
           token: ${{ secrets.ACCESS_PAT }}
 
-      - name: Checkout the latest release tag
+      - name: Checkout release tag
         run: |
-          echo "MY_TAG=`git tag -l --sort=version:refname 'fedem-*' | tail -1`" >> $GITHUB_ENV
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            echo "MY_TAG=${GITHUB_REF_NAME}" >> $GITHUB_ENV
+          else
+            echo "MY_TAG=`git tag -l --sort=version:refname 'fedem-*' | tail -1`" >> $GITHUB_ENV
+          fi
           git checkout ${{ env.MY_TAG }}
           git submodule update
           echo "MY_VER=`cat cfg/VERSION`" >> $GITHUB_ENV
           echo "FT_VER=`.github/scripts/get_version.sh cfg/VERSION fedem-foundation/src/Admin/version.h`" >> $GITHUB_ENV
-
-      - name: Configure for build
-        run: cmake . -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build the solver documentation
-        run: make doc
 
       - name: Build the fedempy documentation
         run: |
@@ -56,20 +108,6 @@ jobs:
       - name: Check build status
         run: |
           set +e
-          git config user.name github-actions
-          git config user.email github-actions@github.com
-          .github/scripts/check_doc.sh
-          echo "NEW_DOC=$?" >> $GITHUB_ENV
-
-      - name: Push updated solver documentation
-        if: env.NEW_DOC != 0
-        run: |
-          git commit -m"Update solver source code documentation"
-          git push origin HEAD
-
-      - name: Check build status for fedempy documentation
-        run: |
-          set +e
           git rm -rf docs/fedempy
           rm PythonAPI/doc/build/html/.buildinfo
           mv PythonAPI/doc/build/html/.nojekyll docs/
@@ -78,7 +116,7 @@ jobs:
           git diff HEAD --quiet
           echo "NEW_DOC=$?" >> $GITHUB_ENV
 
-      - name: Push updated fedempy documentation
+      - name: Push updated documentation
         if: env.NEW_DOC != 0
         run: |
           git commit -m"Update fedempy documentation"
